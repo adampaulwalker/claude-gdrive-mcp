@@ -1,0 +1,12 @@
+# Railway deploy configuration.
+# The Dockerfile is the build source of truth; this file pins the health check
+# and restart behavior so a template deploy works without dashboard tweaks.
+
+[build]
+builder = "dockerfile"
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "on_failure"
+restartPolicyMaxRetries = 5
