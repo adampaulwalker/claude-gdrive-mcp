@@ -1,206 +1,205 @@
-# Custom Google Drive MCP Server
+# Google Drive CRUD MCP Server
 
-A slimmed-down fork of [`taylorwilsdon/google_workspace_mcp`](https://github.com/taylorwilsdon/google_workspace_mcp) that exposes **only** the Drive tool surface, with the four overlapping tools renamed and reshaped to match the [Claude.ai Google Drive connector](https://support.anthropic.com/en/articles/10168395-using-claude-s-connectors) contract. Drop-in compatible with skills/scripts written against Claude.ai's built-in Drive tools.
+Give Claude full read-write access to your Google Drive, Docs, Sheets, and Slides, running on a server you own with Google credentials you control.
 
-## Why this exists
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/new/template/WmpgFq)
 
-The upstream server is a great general-purpose Workspace MCP, but three things made it unsuitable for drop-in use as a Claude.ai Drive connector replacement:
+CRUD stands for create, read, update, delete - the four things this server lets Claude do to your files, as opposed to read-only access.
 
-1. **Tool surface doesn't match Claude.ai's Drive connector.** Skills written against Claude.ai's built-in `search_files`, `read_file_content`, `download_file_content`, `create_file` break against upstream's `search_drive_files`, `get_drive_file_content`, `get_drive_file_download_url`, `create_drive_file`. Param names and response shapes also differ.
-2. **`create_drive_file` corrupts binary uploads.** Upstream does `content.encode("utf-8")` regardless of mime type, so passing a base64-encoded xlsx or pptx results in a Drive file whose bytes are the literal base64 ASCII string — not the decoded binary.
-3. **It bundles 11 other Google services** (Gmail, Calendar, Docs, Sheets, Slides, Forms, Chat, Tasks, Contacts, Search, Apps Script) that inflate the OAuth consent surface, deploy size, and auth blast radius if you only need Drive.
+## Start here if you are not a developer
 
-## What's different vs upstream
+The Railway button above deploys the server, but it still needs a Google Cloud project and an OAuth client before it will connect to Claude. The guided setup walks through every step, including a copy-paste prompt that has Claude do the Google Cloud and Railway configuration with you:
 
-| Change | Effect |
+**[atlanticlabs.ai/mcp-google-drive](https://atlanticlabs.ai/mcp-google-drive)**
+
+That is the recommended path. The manual instructions further down are for people who would rather run the commands themselves.
+
+Once it is deployed, the connector URL to paste into claude.ai is:
+
+```
+https://<your-railway-domain>/mcp
+```
+
+The `/mcp` path matters. A request to the bare domain returns an error.
+
+## What it does
+
+The server exposes Google Drive, Docs, Sheets, and Slides to Claude as MCP tools. MCP is the Model Context Protocol, the open standard Claude uses to talk to outside systems.
+
+**Drive files**
+
+| Tool | What it does |
 |---|---|
-| Drive-only `SERVICE_MODULES` (`main.py`) | No Gmail/Calendar/Docs/Sheets/Slides/Forms/Chat/Tasks/Contacts/Search/AppsScript modules in the repo. CLI no longer exposes `--tools`, `--tool-tier`, `--permissions`. |
-| Claude.ai-compatible tool surface | Four overlapping tools renamed and reshaped (see table below). Two new tools (`list_recent_files`, `get_file_metadata`) added to complete the surface. |
-| `search_files` / `list_recent_files` return JSON | `{"files": [...], "nextPageToken": "..."}` with `id`, `name`, `title`, `mimeType`, `parentId`, `fileSize`, `modifiedTime`, `webViewLink` per item — directly consumable by automation. |
-| `download_file_content` returns `EmbeddedResource` blob | Base64 bytes inline, not a temporary URL. Capped at 25 MB by default (env var `DOWNLOAD_FILE_CONTENT_MAX_MB`); over-limit returns a descriptive error pointing to `read_file_content` / shareable link as alternatives. |
-| `create_file` auto-converts source MIME types to Google native | `text/csv` → Sheet, `text/markdown`/`text/html`/docx → Doc, xlsx → Sheet, pptx → Slides. Pass `disableConversionToGoogleType: true` to store as-is. |
-| Mime-aware `content` encoding (`create_file`) | If `mimeType` starts with `text/` or is one of `application/{json,xml,javascript,yaml,x-yaml}` → UTF-8 encode the string. Otherwise → treat `content` as base64 and decode to bytes. Resumable upload chunked at 5 MB. |
-| Dead-code pruning | Removed unused tier loader, comments helpers, granular-permissions module, dev CLI, and all non-Drive scope/service constants. See `Provenance` for the upstream commit. |
+| `search_files` | Query-based search across every drive the account can reach |
+| `list_recent_files` | Most recently modified files, excluding trashed ones |
+| `get_file_metadata` | Metadata for a single file by ID |
+| `read_file_content` | Extract text from Docs, Sheets, PDF, and Office files |
+| `download_file_content` | Raw bytes, returned inline as base64, capped at 25 MB by default |
+| `create_file` | Create a file or folder, converting to a native Google type unless told not to |
+| `create_resumable_upload_session` | Return an upload URL so large files go straight to Google instead of through Claude |
+| `import_to_google_doc` | Import Markdown, DOCX, TXT, HTML, RTF, or ODT and convert to a native Doc |
+| `list_drive_items` | List the children of a folder |
+| `create_drive_folder` | Create a folder |
+| `copy_drive_file` | Copy a file |
+| `update_drive_file` | Rename, move, or trash a file (metadata only, not content) |
+| `get_drive_shareable_link` | Get a shareable link |
+| `get_drive_file_permissions`, `check_drive_file_public_access` | Inspect who has access |
+| `manage_drive_access`, `set_drive_file_permissions` | Grant or revoke access |
 
-The OAuth machinery (Google provider, scopes, session store, callback handling, middleware), `core/` server scaffold, attachment storage, http_utils, tool registry, and `gdrive/drive_helpers.py` are functionally identical to upstream — just trimmed of references to services this fork doesn't ship.
+**Google Docs**
 
-## Drive tools available
-
-### Claude.ai-compatible surface (6 tools — match the built-in Drive connector)
-
-| Tool | Purpose | Key params |
-|---|---|---|
-| `search_files` | Query-based search across all accessible drives | `query`, `page_size`, `page_token` |
-| `list_recent_files` | Most recently modified files (excludes trashed) | `page_size`, `page_token` |
-| `get_file_metadata` | Single-file metadata by ID | `fileId` |
-| `read_file_content` | Extract text from Docs/Sheets/PDF/Office natively | `fileId` |
-| `download_file_content` | Raw bytes as base64 `EmbeddedResource` (capped at `DOWNLOAD_FILE_CONTENT_MAX_MB`, default 25 MB) | `fileId`, `export_format` |
-| `create_file` | Create file or folder; auto-converts to Google native unless `disableConversionToGoogleType=true` | `title`, `content` (b64 for binary), `mimeType`, `parentId`, `fileUrl`, `disableConversionToGoogleType` |
-
-### Additional tools preserved from upstream (10 tools)
-
-- `list_drive_items` — list children of a folder
-- `create_drive_folder` — dedicated folder creation
-- `update_drive_file` — metadata only (rename/move/trash), not content
-- `import_to_google_doc` — import MD/DOCX/TXT/HTML/RTF/ODT and convert to a native Google Doc
-- `copy_drive_file`
-- `get_drive_file_permissions`, `check_drive_file_public_access`
-- `get_drive_shareable_link`, `manage_drive_access`, `set_drive_file_permissions`
-
-### Migration from upstream tool names
-
-| Upstream | This fork |
+| Tool | What it does |
 |---|---|
-| `search_drive_files` | `search_files` (JSON response, includes `parentId`) |
-| `get_drive_file_content` | `read_file_content` (`fileId`, was `file_id`) |
-| `get_drive_file_download_url` | `download_file_content` (returns `EmbeddedResource` blob, was URL string; param `fileId`, was `file_id`) |
-| `create_drive_file` | `create_file` (params: `title`/`parentId`/`mimeType`, was `file_name`/`folder_id`/`mime_type`) |
+| `docs_get` | Read a document's content and structure, including the character indexes needed to edit it |
+| `docs_batch_update` | Apply a batch of structural edits: insert text, style, tables, images, and so on |
+| `docs_replace_all_text` | Replace every occurrence of a string, which is how template filling works |
 
----
+**Google Sheets**
 
-## Setup
+| Tool | What it does |
+|---|---|
+| `spreadsheets_get` | Read a spreadsheet's structure and values |
+| `spreadsheets_batch_update` | Apply batch changes, including native charts, formatting, and sheet operations |
 
-### 1. Prerequisites
+**Google Slides**
 
-- **Python 3.10+** (`.python-version` pins the exact minor version uv will fetch)
-- **uv** package manager — install via `curl -LsSf https://astral.sh/uv/install.sh | sh`
-- A Google account you'll authorize the server with
-- A Google Cloud project (free tier is fine)
+| Tool | What it does |
+|---|---|
+| `presentations_get` | Read a presentation's slides and elements |
+| `presentations_batch_update` | Apply batch changes: create slides, insert text and shapes, place native charts |
 
-### 2. Google Cloud configuration (one-time)
+The Docs, Sheets, and Slides tools expose the underlying batch update APIs rather than a simplified wrapper, so Claude can build a formatted document, a real spreadsheet chart, or a slide layout rather than only writing plain text into a file.
 
-In [console.cloud.google.com](https://console.cloud.google.com), select or create a project, then:
+## How it works
 
-**a. Enable the APIs**
-APIs & Services → Library → search and **Enable** each of: "Google Drive API",
-"Google Docs API", "Google Sheets API", "Google Slides API".
+The server runs on your own hosting account and authenticates with your own Google OAuth client. Nothing routes through infrastructure belonging to me or to anyone else.
 
-**b. Configure the OAuth consent screen**
-APIs & Services → OAuth consent screen.
-- User type: **External** (or **Internal** if you have a Workspace org).
-- Add yourself under **Test users** so you can authorize while the consent screen is in testing mode.
-- Add scopes:
+- **Your Google Cloud project.** You create the OAuth client, so the consent screen names your project and the access tokens are issued to it.
+- **Your server.** Railway is the one-click option, but the server is a normal Python application with a Dockerfile and runs anywhere that can run a container.
+- **OAuth 2.1, multi-user.** Each person who connects authorizes with their own Google account and sees only their own files. The server validates bearer tokens against Google on every call.
+- **No stored copies of your files.** Downloads and inline uploads are held in memory only. When `create_file` is given a URL to fetch from, the bytes are buffered while they transfer: in stateless mode that buffer stays in memory up to 5 MB and spills to a temporary file beyond it, and otherwise it is a temporary file regardless of size. Either way the buffer is deleted when the call ends.
+- **Scopes.** Drive read and write, Sheets read and write, Slides read and write, plus basic profile and email for identifying the signed-in user. Read-only mode is available and drops the write scopes entirely.
+
+## Manual self-host
+
+### Prerequisites
+
+- Python 3.10 or newer (`.python-version` pins the exact version)
+- The `uv` package manager: `curl -LsSf https://astral.sh/uv/install.sh | sh`
+- A Google account and a Google Cloud project (the free tier is enough)
+
+### 1. Configure Google Cloud
+
+In [console.cloud.google.com](https://console.cloud.google.com), select or create a project.
+
+**Enable the APIs.** Under APIs and Services, then Library, enable each of: Google Drive API, Google Docs API, Google Sheets API, Google Slides API.
+
+**Configure the OAuth consent screen.** Under APIs and Services, then OAuth consent screen:
+
+- User type: External, or Internal if you have a Google Workspace organization.
+- Add yourself under Test users so you can authorize while the consent screen is still in testing mode.
+- Add these scopes:
   - `openid`
   - `https://www.googleapis.com/auth/userinfo.email`
   - `https://www.googleapis.com/auth/userinfo.profile`
   - `https://www.googleapis.com/auth/drive`
   - `https://www.googleapis.com/auth/drive.readonly`
   - `https://www.googleapis.com/auth/drive.file`
+  - `https://www.googleapis.com/auth/spreadsheets`
+  - `https://www.googleapis.com/auth/spreadsheets.readonly`
+  - `https://www.googleapis.com/auth/presentations`
+  - `https://www.googleapis.com/auth/presentations.readonly`
 
-**c. Create an OAuth 2.0 Client ID**
-APIs & Services → Credentials → **Create credentials** → **OAuth client ID**.
-- Application type: **Web application** (not "Desktop app").
-- Authorized redirect URIs: `http://localhost:8000/oauth2callback`
-- Save the **Client ID** and **Client Secret** — you'll paste them into `.env` next.
+**Create an OAuth 2.0 client ID.** Under APIs and Services, then Credentials, choose Create credentials, then OAuth client ID.
 
-### 3. Configure `.env`
+- Application type: Web application, not Desktop app.
+- Authorized redirect URI: `http://localhost:8000/oauth2callback` for local work, or `https://<your-domain>/oauth2callback` for a deployed server.
+- Save the client ID and client secret.
+
+### 2. Configure the environment
 
 ```bash
 cp env.example .env
 ```
 
-For the recommended local setup (HTTP transport + OAuth 2.1 + in-memory session storage, matches the Railway production config):
+Fill in the client ID and secret. The recommended local configuration matches production:
 
 ```bash
-# Google OAuth client (from step 2c)
 GOOGLE_OAUTH_CLIENT_ID=your-client-id.apps.googleusercontent.com
 GOOGLE_OAUTH_CLIENT_SECRET=your-client-secret
 GOOGLE_OAUTH_REDIRECT_URI=http://localhost:8000/oauth2callback
 
-# Transport
 WORKSPACE_MCP_TRANSPORT=streamable-http
 WORKSPACE_MCP_PORT=8000
 WORKSPACE_MCP_HOST=0.0.0.0
-
-# Externally-reachable URL — used to build the OAuth callback redirect.
-# For plain localhost dev, point this at the same host:port the server binds to.
-# Tunnel/Railway setups override this with their public HTTPS URL.
 WORKSPACE_EXTERNAL_URL=http://localhost:8000
 
-# Auth mode
 MCP_ENABLE_OAUTH21=true
 WORKSPACE_MCP_STATELESS_MODE=true
 ```
 
-> If `WORKSPACE_EXTERNAL_URL` is unset the OAuth callback URL is derived from request headers and can drift from what's registered in GCP, causing `redirect_uri_mismatch`. Always set it explicitly to the URL where this MCP is reachable.
+Always set `WORKSPACE_EXTERNAL_URL` explicitly on a deployed server. It is the base URL the OAuth endpoints are built from. If it is unset, that base falls back to `WORKSPACE_MCP_BASE_URI` and the port, which defaults to `http://localhost:8000` - correct locally, wrong anywhere else, and the usual cause of a `redirect_uri_mismatch` error. Setting `GOOGLE_OAUTH_REDIRECT_URI` explicitly, as above, pins the callback itself.
 
-For stdio mode (e.g. Claude Desktop), see the alternative recipe under [Run locally](#run-locally) below.
-
-### 4. Install dependencies
+### 3. Install and run
 
 ```bash
 uv sync
-```
-
-### 5. Verify
-
-```bash
 uv run main.py --transport streamable-http
 ```
 
-Expected output:
-```
-Custom Google Drive MCP Server
-  Transport: streamable-http
-  URL: http://localhost:8000
-  OAuth Callback: http://localhost:8000/oauth2callback
-  ...
-Ready for MCP connections
-```
+The server listens on `http://localhost:8000/mcp`. To check it before wiring up a client:
 
-The server listens on `http://localhost:8000/mcp`.
-
----
-
-## Run locally
-
-### HTTP transport (recommended)
-
-Matches the Railway production setup. Use this for Claude.ai, MCP Inspector, or any client that speaks streamable-http.
-
-```bash
-uv run main.py --transport streamable-http
-```
-
-Connect a client to `http://localhost:8000/mcp`. The client triggers the OAuth flow on the first tool call — your browser opens, you authorize, the access token lives in server memory for the session.
-
-**Smoke test with MCP Inspector:**
 ```bash
 npx @modelcontextprotocol/inspector
 # Transport: streamable-http
 # URL: http://localhost:8000/mcp
-# Click Connect → do the OAuth handshake → List tools
+# Connect, complete the OAuth handshake, then list tools
 ```
 
-### Stdio transport (Claude Desktop, etc.)
+Docker works too and reads the same `.env`:
 
-Stdio mode talks the MCP protocol over stdin/stdout instead of HTTP, so the OAuth callback uses a tiny standalone server on port 8000 that auto-starts when needed.
-
-Override `.env` with:
 ```bash
-# Drop or comment these out for stdio mode:
-# WORKSPACE_MCP_TRANSPORT=streamable-http
-# MCP_ENABLE_OAUTH21=true
-# WORKSPACE_MCP_STATELESS_MODE=true
+docker compose up --build
+```
 
-# Required: pin to one Google account
+### 4. Deploy
+
+The Dockerfile is ready for Railway as it stands:
+
+```bash
+railway up --service gdrive-mcp
+```
+
+Set `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `WORKSPACE_EXTERNAL_URL=https://<your-domain>`, `MCP_ENABLE_OAUTH21=true`, `WORKSPACE_MCP_STATELESS_MODE=true`, and `WORKSPACE_MCP_TRANSPORT=streamable-http` in the Railway service variables, then add `https://<your-domain>/oauth2callback` to the authorized redirect URIs on the Google OAuth client.
+
+### 5. Connect claude.ai
+
+claude.ai fetches the server from Anthropic's servers, not from your browser, so it needs a public HTTPS URL. A deployed Railway service gives you one. For local testing, a tunnel works: run `ngrok http 8000`, then set `WORKSPACE_EXTERNAL_URL` and `GOOGLE_OAUTH_REDIRECT_URI` to the tunnel URL and add that callback to the Google OAuth client. Free ngrok URLs change on every restart, which means editing both places again each time.
+
+In claude.ai, go to Settings, then Connectors, then Add custom connector, and enter `https://<your-domain>/mcp`. Authorize with a Google account that is listed under Test users on the consent screen.
+
+One extra step if you want Claude to upload files it generates in code: in claude.ai, under Settings, then Capabilities, enable network egress and add `*.googleapis.com` and `googleapis.com` to the allowed domains. Without that, the connector itself still works, but a code execution step that pushes bytes out to Google is blocked by the sandbox firewall.
+
+![Claude egress allowlist with googleapis.com added](docs/img/claude-egress-allowlist.png)
+
+### Local use with Claude Desktop
+
+Claude Desktop speaks stdio rather than HTTP. Comment out `WORKSPACE_MCP_TRANSPORT`, `MCP_ENABLE_OAUTH21`, and `WORKSPACE_MCP_STATELESS_MODE`, then set:
+
+```bash
 USER_GOOGLE_EMAIL=you@example.com
 MCP_SINGLE_USER_MODE=1
-
-# Where credentials persist between runs
 WORKSPACE_MCP_CREDENTIALS_DIR=./store_creds
 ```
 
-Run:
-```bash
-uv run main.py --single-user
-```
+In this mode the server also exposes a `start_google_auth` tool for kicking off the browser authorization flow. It is hidden when OAuth 2.1 is enabled, because the client handles authorization there instead.
 
-Wire into a Claude Desktop config (`~/Library/Application Support/Claude/claude_desktop_config.json`):
+Run `uv run main.py --single-user`, and add this to `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
 ```json
 {
   "mcpServers": {
-    "custom-gdrive": {
+    "gdrive": {
       "command": "uv",
       "args": ["run", "/absolute/path/to/this/repo/main.py", "--single-user"]
     }
@@ -208,110 +207,48 @@ Wire into a Claude Desktop config (`~/Library/Application Support/Claude/claude_
 }
 ```
 
-### Connect to Claude.ai (web)
+## Environment variables
 
-Claude.ai's **custom connector** requires a public **HTTPS** URL — `http://localhost` won't work because Anthropic's edge servers, not your browser, fetch the MCP endpoint. Two paths:
+These are the variables a normal deployment needs. The code reads a number of others for reverse proxy, service account, and alternate credential store setups, which `env.example` and the source cover.
 
-1. **Deploy to Railway** (see below) — set `WORKSPACE_EXTERNAL_URL=https://<service>.up.railway.app`.
-2. **Tunnel localhost over ngrok / Cloudflare Tunnel** for testing:
-   ```bash
-   ngrok http 8000
-   # copy the https://<id>.ngrok-free.app URL it prints
-   ```
-   Then in `.env`:
-   ```bash
-   WORKSPACE_EXTERNAL_URL=https://<id>.ngrok-free.app
-   GOOGLE_OAUTH_REDIRECT_URI=https://<id>.ngrok-free.app/oauth2callback
-   ```
-   And add `https://<id>.ngrok-free.app/oauth2callback` to the GCP OAuth client's authorized redirect URIs. Restart the MCP server after editing `.env`.
+| Variable | Required | Default | What it does |
+|---|---|---|---|
+| `GOOGLE_OAUTH_CLIENT_ID` | Yes | none | OAuth client ID from Google Cloud |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Yes | none | OAuth client secret from Google Cloud |
+| `GOOGLE_OAUTH_REDIRECT_URI` | No | `<base URL>/oauth2callback` | Callback URI, and it must match one registered on the OAuth client |
+| `WORKSPACE_EXTERNAL_URL` | Yes when deployed | none | Public URL the server is reachable at, used as the base for the OAuth endpoints |
+| `WORKSPACE_MCP_BASE_URI` | No | `http://localhost` | Base used with the port when `WORKSPACE_EXTERNAL_URL` is unset |
+| `WORKSPACE_MCP_TRANSPORT` | No | `stdio` | `stdio` or `streamable-http`. Deployed servers need `streamable-http` |
+| `WORKSPACE_MCP_PORT` | No | `8000` | Port to bind. Railway sets `PORT`, which takes precedence |
+| `WORKSPACE_MCP_HOST` | No | `0.0.0.0` | Bind address |
+| `MCP_ENABLE_OAUTH21` | No | `false` | Multi-user mode where each caller sends their own bearer token |
+| `WORKSPACE_MCP_STATELESS_MODE` | No | off | Keep no per-session state on disk, needed behind a stateless proxy |
+| `WORKSPACE_MCP_CREDENTIALS_DIR` | No | `~/.google_workspace_mcp/credentials` | Where credentials persist when not stateless, for local use |
+| `WORKSPACE_MCP_READ_ONLY` | No | off | Drop the write scopes and disable every mutating tool |
+| `USER_GOOGLE_EMAIL` | No | none | Pin the server to one Google account in single-user mode |
+| `MCP_SINGLE_USER_MODE` | No | off | Single-user mode, an alternative to OAuth 2.1 |
+| `DOWNLOAD_FILE_CONTENT_MAX_MB` | No | `25` | Largest file `download_file_content` will return inline |
 
-In claude.ai → **Settings → Connectors → Add custom connector**:
-- **Name:** anything
-- **Remote MCP server URL:** `https://<your-external-url>/mcp` *(don't omit the `/mcp` path — POST to `/` returns 405)*
+## Troubleshooting
 
-Click **Connect**. The OAuth flow opens in a new tab; authorize with the Google account you added under GCP Console → OAuth consent screen → Test users.
-
-**Whitelist `googleapis.com` in Claude.ai's network egress allowlist.** Claude's analysis sandbox can't reach arbitrary hosts by default, so any tool call that streams file bytes from the sandbox to Google Drive (e.g. uploading a generated xlsx via `create_file`) silently fails until you allow it. In claude.ai → **Settings → Capabilities** → enable **Allow network egress**, leave the dropdown on **Package managers only**, and add these under **Additional allowed domains**:
-
-- `*.googleapis.com`
-- `googleapis.com`
-
-![Claude egress allowlist with *.googleapis.com and googleapis.com added](docs/img/claude-egress-allowlist.png)
-
-Without this, the connector itself works (Claude → MCP → Drive is fine), but any *code execution* step that pushes bytes outbound to Google will be blocked by the sandbox firewall, not by the MCP.
-
-**Free ngrok URLs change on each restart.** Each new URL means re-editing `.env` *and* re-adding the redirect URI in GCP. Use a static domain (paid plan) or Cloudflare Tunnel for a stable setup.
-
-### Docker
-
-```bash
-docker compose up --build
-```
-
-Equivalent to the HTTP transport recipe; reads `.env` from this directory.
-
----
-
-## Deploy to Railway
-
-The Dockerfile is set up for Railway as-is:
-
-```bash
-# From the repo root
-railway up --service custom-gdrive-mcp
-```
-
-Set these in Railway service variables (see `env.example`):
-
-- `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`
-- `WORKSPACE_EXTERNAL_URL=https://<service>.up.railway.app`
-- `MCP_ENABLE_OAUTH21=true`
-- `WORKSPACE_MCP_STATELESS_MODE=true`
-- `WORKSPACE_MCP_TRANSPORT=streamable-http`
-
-Add `https://<service>.up.railway.app/oauth2callback` to the GCP OAuth client's authorized redirect URIs.
-
----
-
-## Smoke-test the binary upload fix
-
-```bash
-# 1. Round-trip a small pptx
-PPTX=/path/to/test.pptx
-B64=$(base64 -i "$PPTX")
-
-# 2. Call create_file via MCP inspector or your client with:
-#    title="test_binary.pptx"
-#    content=$B64
-#    mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation"
-#    disableConversionToGoogleType=true   # keep as pptx, don't convert to Slides
-
-# 3. Download the resulting file from Drive
-curl -L -o roundtrip.pptx "<webContentLink>"
-
-# 4. Verify
-file roundtrip.pptx        # Should report "Microsoft PowerPoint", not "ASCII text"
-md5 "$PPTX" roundtrip.pptx # Should match
-```
-
-For a text round-trip (markdown, no base64), pass `mimeType="text/markdown"` and `content=<raw string>` — the UTF-8 path kicks in automatically. Add `disableConversionToGoogleType=true` to keep it as a plain `.md` file (otherwise the auto-convert path turns it into a Google Doc).
-
----
-
-## Common gotchas
-
-| Symptom | Fix |
+| Symptom | Cause and fix |
 |---|---|
-| `redirect_uri_mismatch` | The URI in `.env` doesn't exactly match what's registered in GCP. Check protocol (http vs https), port, and path. |
-| `Access blocked: This app's request is invalid` | OAuth consent screen isn't published or your Google account isn't in the test-users list. |
-| `Drive API has not been used in project ... before or it is disabled` | Step 2a was skipped. The server prints a direct enable link in the error message. |
-| `Port 8000 already in use` | Change `WORKSPACE_MCP_PORT` and update the redirect URI in both `.env` and the GCP OAuth client. |
-| `--single-user is incompatible with OAuth 2.1 mode` | You set both `MCP_ENABLE_OAUTH21=true` and passed `--single-user`. Pick one mode per the recipes above. |
-| `create_file` succeeds from a direct MCP client but fails when Claude runs it from code execution | Claude's sandbox egress is blocking the outbound call to `*.googleapis.com`. Whitelist it under claude.ai → Settings → Capabilities → Network access. |
-| OAuth callback redirects to the wrong host (e.g. `0.0.0.0:8000` or a Railway internal hostname) | `WORKSPACE_EXTERNAL_URL` isn't set. Point it at the URL the MCP is actually reachable on (`http://localhost:8000` locally, the public HTTPS URL in prod). |
+| `redirect_uri_mismatch` | The redirect URI does not exactly match the one registered in Google Cloud. Check protocol, port, and path. |
+| `Access blocked: This app's request is invalid` | The consent screen is unpublished and your account is not in the test-users list. |
+| `Drive API has not been used in project ... before or it is disabled` | An API was not enabled. The error message includes a direct link to enable it. |
+| A deployed server sends users to a `localhost` URL during authorization | `WORKSPACE_EXTERNAL_URL` is not set, so the OAuth base fell back to `http://localhost:8000`. Point it at the public URL. |
+| A POST to the server returns 405 | The connector URL is missing the `/mcp` path. |
+| `--single-user is incompatible with OAuth 2.1 mode` | Both `MCP_ENABLE_OAUTH21=true` and `--single-user` are set. Pick one. |
+| Claude can call tools but uploading a generated file fails | Claude's sandbox is blocking outbound traffic to Google. Add `*.googleapis.com` to the egress allowlist in claude.ai settings. |
 
----
+## Attribution
 
-## Provenance
+This is a fork of [taylorwilsdon/google_workspace_mcp](https://github.com/taylorwilsdon/google_workspace_mcp) by Taylor Wilsdon, taken at commit `5495c83cd3ac503d00cd8015de944c9949cd6443` by way of the intermediate fork [YatharthLakhera/claude-gdrive-mcp](https://github.com/YatharthLakhera/claude-gdrive-mcp). The OAuth machinery, server scaffold, tool registry, and Drive helpers are upstream work.
 
-Forked from [taylorwilsdon/google_workspace_mcp](https://github.com/taylorwilsdon/google_workspace_mcp) at commit `5495c83cd3ac503d00cd8015de944c9949cd6443`. Upstream LICENSE (MIT) preserved in this directory.
+What changed here: the Google services this fork does not need were removed (Gmail, Calendar, Forms, Chat, Tasks, Contacts, Search, and Apps Script), which keeps the consent screen and the authorization blast radius down to Drive, Docs, Sheets, and Slides; the overlapping Drive tools were renamed and reshaped to match the tool surface of Claude's built-in Drive connector, so skills written against the built-in tools work unchanged; binary uploads were fixed, since upstream encoded content as UTF-8 regardless of the file type and turned an uploaded xlsx or pptx into a file containing the literal base64 text; and the Docs, Sheets, and Slides batch update tools were added for native-chart and template-filling workflows.
+
+## License
+
+MIT, inherited from upstream. See [LICENSE](LICENSE).
+
+Maintained by Adam Walker at [Atlantic Labs AI](https://atlanticlabs.ai). Questions: adam@atlanticlabs.ai
