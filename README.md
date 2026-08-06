@@ -243,7 +243,7 @@ These are the variables a normal deployment needs. The code reads a number of ot
 
 ## Attribution
 
-This is a fork of [taylorwilsdon/google_workspace_mcp](https://github.com/taylorwilsdon/google_workspace_mcp) by Taylor Wilsdon, taken at commit `5495c83cd3ac503d00cd8015de944c9949cd6443` by way of the intermediate fork [YatharthLakhera/claude-gdrive-mcp](https://github.com/YatharthLakhera/claude-gdrive-mcp). The OAuth machinery, server scaffold, tool registry, and Drive helpers are upstream work.
+This is a fork of the [google_workspace_mcp](https://github.com/taylorwilsdon/google_workspace_mcp) project, taken at commit `5495c83cd3ac503d00cd8015de944c9949cd6443`. The OAuth machinery, server scaffold, tool registry, and Drive helpers are that project's work, and this fork would not exist without it.
 
 What changed here: the Google services this fork does not need were removed (Gmail, Calendar, Forms, Chat, Tasks, Contacts, Search, and Apps Script), which keeps the consent screen and the authorization blast radius down to Drive, Docs, Sheets, and Slides; the overlapping Drive tools were renamed and reshaped to match the tool surface of Claude's built-in Drive connector, so skills written against the built-in tools work unchanged; binary uploads were fixed, since upstream encoded content as UTF-8 regardless of the file type and turned an uploaded xlsx or pptx into a file containing the literal base64 text; and the Docs, Sheets, and Slides batch update tools were added for native-chart and template-filling workflows.
 
