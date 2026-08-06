@@ -1,6 +1,13 @@
 MIT License
 
 Copyright (c) 2025 Taylor Wilsdon
+Copyright (c) 2026 Adam Walker, Atlantic Labs AI
+
+This project is a fork of the google_workspace_mcp project
+(https://github.com/taylorwilsdon/google_workspace_mcp), which is licensed
+under the MIT License. The upstream copyright notice above is retained as
+that license requires, and modifications in this fork are released under the
+same terms.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
