@@ -114,6 +114,7 @@ SERVICE_MODULES = {
     "drive": "gdrive.drive_tools",
     "sheets": "gsheets.sheets_tools",
     "slides": "gslides.slides_tools",
+    "docs": "gdocs.docs_tools",
 }
 
 

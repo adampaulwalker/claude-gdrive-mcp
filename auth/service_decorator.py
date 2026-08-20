@@ -34,6 +34,8 @@ from auth.scopes import (
     SHEETS_SCOPE,
     SHEETS_READONLY_SCOPE,
     PRESENTATIONS_SCOPE,
+    DOCUMENTS_SCOPE,
+    DOCUMENTS_READONLY_SCOPE,
     PRESENTATIONS_READONLY_SCOPE,
     has_required_scopes,
 )
@@ -490,6 +492,7 @@ SERVICE_CONFIGS = {
     "drive": {"service": "drive", "version": "v3"},
     "sheets": {"service": "sheets", "version": "v4"},
     "slides": {"service": "slides", "version": "v1"},
+    "docs": {"service": "docs", "version": "v1"},
 }
 
 
@@ -502,6 +505,8 @@ SCOPE_GROUPS = {
     "sheets_read": SHEETS_READONLY_SCOPE,
     "slides": PRESENTATIONS_SCOPE,
     "slides_read": PRESENTATIONS_READONLY_SCOPE,
+    "docs": DOCUMENTS_SCOPE,
+    "docs_read": DOCUMENTS_READONLY_SCOPE,
 }
 
 

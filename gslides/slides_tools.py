@@ -15,6 +15,7 @@ retries on a transient 4xx/5xx with truncated exponential backoff + jitter
 (≈1,2,4,8,16s) up to a ~30s wall before surfacing the error.
 """
 
+import asyncio
 import logging
 import random
 import time
@@ -30,7 +31,11 @@ from core.server import server
 logger = logging.getLogger(__name__)
 
 # Statuses worth retrying after Drive→Slides eventual-consistency lag.
-_RETRYABLE_STATUS = {400, 404, 429, 500, 503}
+# 404 = the freshly-converted Sheet/Slides resource isn't visible yet;
+# 429 = rate limit; 5xx = transient server error. 400 is intentionally
+# EXCLUDED — a 400 is almost always a permanent malformed-request bug
+# (bad field/enum/range), and retrying it 6x would mask the defect.
+_RETRYABLE_STATUS = {404, 429, 500, 503}
 _MAX_ATTEMPTS = 6
 _WALL_SECONDS = 30.0
 
@@ -117,7 +122,8 @@ async def presentations_batch_update(
                 f"[presentations_batch_update] transient error "
                 f"(attempt {attempt + 1}/{_MAX_ATTEMPTS}), retrying in {delay:.1f}s: {exc}"
             )
-            time.sleep(delay)
+            # async sleep — never block the MCP server's event loop.
+            await asyncio.sleep(delay)
     # Exhausted retries.
     raise last_exc  # type: ignore[misc]
 

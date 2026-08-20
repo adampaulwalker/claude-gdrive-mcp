@@ -32,12 +32,18 @@ SHEETS_READONLY_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
 PRESENTATIONS_SCOPE = "https://www.googleapis.com/auth/presentations"
 PRESENTATIONS_READONLY_SCOPE = "https://www.googleapis.com/auth/presentations.readonly"
 
+# Google Docs scopes — Garrett asked for Docs write access so the pipeline can
+# produce narrative documents alongside the workbook and deck (2026-08-20).
+DOCUMENTS_SCOPE = "https://www.googleapis.com/auth/documents"
+DOCUMENTS_READONLY_SCOPE = "https://www.googleapis.com/auth/documents.readonly"
+
 # Google scope hierarchy: broader scopes that implicitly cover narrower ones.
 # See https://developers.google.com/drive/api/guides/api-specific-auth.
 SCOPE_HIERARCHY = {
     DRIVE_SCOPE: {DRIVE_READONLY_SCOPE, DRIVE_FILE_SCOPE},
     SHEETS_SCOPE: {SHEETS_READONLY_SCOPE},
     PRESENTATIONS_SCOPE: {PRESENTATIONS_READONLY_SCOPE},
+    DOCUMENTS_SCOPE: {DOCUMENTS_READONLY_SCOPE},
 }
 
 
@@ -73,12 +79,14 @@ PROTOCOL_AUTH_SCOPES = [USERINFO_EMAIL_SCOPE, OPENID_SCOPE]
 DRIVE_SCOPES = [DRIVE_SCOPE, DRIVE_READONLY_SCOPE, DRIVE_FILE_SCOPE]
 SHEETS_SCOPES = [SHEETS_SCOPE, SHEETS_READONLY_SCOPE]
 SLIDES_SCOPES = [PRESENTATIONS_SCOPE, PRESENTATIONS_READONLY_SCOPE]
+DOCS_SCOPES = [DOCUMENTS_SCOPE, DOCUMENTS_READONLY_SCOPE]
 
 # Tool-to-scopes mapping
 TOOL_SCOPES_MAP = {
     "drive": DRIVE_SCOPES,
     "sheets": SHEETS_SCOPES,
     "slides": SLIDES_SCOPES,
+    "docs": DOCS_SCOPES,
 }
 
 # Tool-to-read-only-scopes mapping
@@ -86,6 +94,7 @@ TOOL_READONLY_SCOPES_MAP = {
     "drive": [DRIVE_READONLY_SCOPE],
     "sheets": [SHEETS_READONLY_SCOPE],
     "slides": [PRESENTATIONS_READONLY_SCOPE],
+    "docs": [DOCUMENTS_READONLY_SCOPE],
 }
 
 
